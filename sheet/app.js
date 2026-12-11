@@ -310,6 +310,7 @@
     getState: () => state,
     hint: () => ' Podívejte se do sloupců „Kontrola adresy“ a „Kontrola návratu“ v tabulce.',
     warnings: () => [dateWarning(), seatsWarning()].filter(Boolean),
+    addressWhere: 'do Adresy v tabulce',
   });
 
   // ---------- start ----------

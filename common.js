@@ -99,12 +99,14 @@
   const isReturnException = (p, drives) => p.returnMode === 'elsewhere' ||
     (!drives && p.returnMode === 'self') || (drives && p.returnSeats != null && p.returnSeats < p.seats);
 
-  // A driver who goes much further than straight to the hall: name the passenger who delays her most.
-  // The organiser can then ask that player whether she can get to a place closer to the route (e.g. by public
-  // transport to a metro station); that place is simply entered as her address.
-  function detourHints(result, dur, attendees, limit) {
-    if (!(limit > 0 && limit < 1e6)) return [];
-    const hall = attendees.length, hints = [];
+  // A driver who goes much further than straight to the hall: name the passenger with the biggest detour (the one
+  // whose removal saves the most). The organiser can ask that player whether she can get to a place closer to the
+  // route (e.g. by public transport to a metro station) and enter that place as her address.
+  // Returns Map(driver index -> text), shown in the box of that car.
+  function detourHints(result, dur, attendees, limit, whereAddress) {
+    const hints = new Map();
+    if (!(limit > 0 && limit < 1e6)) return hints;
+    const hall = attendees.length;
     const route = nodes => nodes.reduce((sum, n, k) => (k ? sum + dur[nodes[k - 1]][n] : 0), 0);
     result.cars.forEach(car => {
       const nodes = car.timeline.map(s => s.node), total = route(nodes);
@@ -117,8 +119,8 @@
       });
       if (!worst || worst.saved < 10) return;
       const who = nameOf(attendees[worst.pi]);
-      hints.push(`${nameOf(attendees[car.driver])} jede o ${Math.round(extra)} min déle než přímo do haly. Nejvíc ji zdržuje ${who} (${Math.round(worst.saved)} min). ` +
-        `Pokud by se ${who} dostala sama (třeba MHD) na místo blíž trase, zadejte její adresu jako toto místo (třeba stanici metra).`);
+      hints.set(car.driver, `Řidička jede o ${Math.round(extra)} min déle než přímo do haly. Největší zajížďka je pro ${who} (${Math.round(worst.saved)} min). ` +
+        `Pokud by se ${who} dostala sama (třeba MHD) na místo blíž trase, zadejte toto místo (třeba stanici metra) ${whereAddress}.`);
     });
     return hints;
   }
@@ -208,10 +210,10 @@
         back = Planner.planReturn({ dur: durBack, people, outbound: result, options: state.settings });
       }
       $('plan').disabled = false; $('planStatus').textContent = '';
-      detourHints(result, dur, attendees, state.settings.maxDriverDetour).forEach(t => notice('warn', t));
+      const hints = detourHints(result, dur, attendees, state.settings.maxDriverDetour, cfg.addressWhere || 'do pole Adresa');
       if (estimated) notice('warn', 'Veřejný routovací server není dostupný, časy jsou odhadnuté vzdušnou čarou. Skutečné časy se mohou lišit.');
 
-      await renderResult(state, result, attendees, estimated, back);
+      await renderResult(state, result, attendees, estimated, back, hints);
     });
 
     $('copy').addEventListener('click', async () => {
@@ -221,7 +223,7 @@
     });
   }
 
-  async function renderResult(state, result, attendees, estimated, back) {
+  async function renderResult(state, result, attendees, estimated, back, hints) {
     const arrive = (() => { const [h, m] = state.arrive.split(':').map(Number); return h * 60 + m; })();
     const hallName = state.hall.address.trim();
     const lines = [`Zápas${state.dateText ? ' ' + state.dateText : ''} – sraz v hale ${state.arrive}${hallName ? ' (' + hallName + ')' : ''}`, ''];
@@ -253,6 +255,7 @@
       const route = googleRouteUrl(pointOf(car.driver), car.timeline.slice(1, -1).map(s => pointOf(s.node)), hallPoint);
       html += `<div class="car" style="border-left-color:${color}"><h3>Auto ${i + 1}: ${esc(nameOf(driver))} <span class="sub">(${car.passengers.length + 1} z ${driver.seats} míst)</span></h3><ol>` +
         stops.map(s => `<li><span class="t">${s.t}</span><span>${s.text}</span></li>`).join('') + '</ol>' +
+        (hints && hints.has(car.driver) ? `<p class="car-hint">${esc(hints.get(car.driver))}</p>` : '') +
         `<p class="car-foot">⏱ Celá cesta řidičky: <b>${fmtDuration(car.totalMin)}</b> · ${navLink(route, 'Trasa v Google Maps')}</p></div>`;
       lines.push(`🚗 ${stops.map(s => s.msg).join(' → ')}`);
     });
