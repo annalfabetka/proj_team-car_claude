@@ -99,21 +99,10 @@
   const isReturnException = (p, drives) => p.returnMode === 'elsewhere' ||
     (!drives && p.returnMode === 'self') || (drives && p.returnSeats != null && p.returnSeats < p.seats);
 
-  // The optional meeting point (passengers only, "Potřebuji odvoz"): she gets there on her own, e.g. by public
-  // transport, and the driver picks her up there instead of at her home. The planner then just sees another place;
-  // the way back "same as there" ends at that place too. Without usable coordinates the home address is used.
-  function withMeetingPoint(p, notFound) {
-    if (p.status !== 'pass' || !(p.meetAddress || '').trim()) return p;
-    if (p.meetLat == null) { notFound.push(nameOf(p)); return p; }
-    return Object.assign({}, p, {
-      homeAddress: p.address, address: p.meetAddress, lat: p.meetLat, lon: p.meetLon,
-      label: p.meetLabel, check: p.meetCheck, warn: p.meetWarn, fail: p.meetFail, atMeeting: true,
-    });
-  }
-
   // A driver who goes much further than straight to the hall: name the passenger who delays her most.
-  // The organiser can then ask that player whether she can get to a meeting point closer to the route.
-  function detourHints(result, dur, attendees, limit, mention) {
+  // The organiser can then ask that player whether she can get to a place closer to the route (e.g. by public
+  // transport to a metro station); that place is simply entered as her address.
+  function detourHints(result, dur, attendees, limit) {
     if (!(limit > 0 && limit < 1e6)) return [];
     const hall = attendees.length, hints = [];
     const route = nodes => nodes.reduce((sum, n, k) => (k ? sum + dur[nodes[k - 1]][n] : 0), 0);
@@ -128,8 +117,8 @@
       });
       if (!worst || worst.saved < 10) return;
       const who = nameOf(attendees[worst.pi]);
-      hints.push(`${nameOf(attendees[car.driver])} jede o ${Math.round(extra)} min déle než přímo do haly. Nejvíc ji zdržuje ${who} (${Math.round(worst.saved)} min).` +
-        (mention && !attendees[worst.pi].atMeeting ? ` Pokud by se ${who} dostala sama (třeba MHD) na místo blíž trase, vyplňte ho ve sloupci „Nástupní místo (tam)“.` : ''));
+      hints.push(`${nameOf(attendees[car.driver])} jede o ${Math.round(extra)} min déle než přímo do haly. Nejvíc ji zdržuje ${who} (${Math.round(worst.saved)} min). ` +
+        `Pokud by se ${who} dostala sama (třeba MHD) na místo blíž trase, zadejte její adresu jako toto místo (třeba stanici metra).`);
     });
     return hints;
   }
@@ -144,9 +133,7 @@
       const waiting = state.people.filter(p => !p.status && ((p.name || '').trim() || (p.address || '').trim()));
       if (waiting.length) notice('warn', 'Zatím nevyplnily stav: ' + waiting.map(nameOf).join(', ') + '. Do plánu se nepočítají.');
       (cfg.warnings ? cfg.warnings() : []).forEach(t => notice('warn', t));
-      const meetingNotFound = [];
-      const attendees = state.people.filter(p => ATTENDING(p.status)).map(p => withMeetingPoint(p, meetingNotFound));
-      if (meetingNotFound.length) notice('warn', 'Nástupní místo nebylo nalezeno u: ' + meetingNotFound.join(', ') + '. Počítá se s adresou domů, podívejte se do sloupce „Kontrola místa“ v tabulce.');
+      const attendees = state.people.filter(p => ATTENDING(p.status));
       if (attendees.length < 2) return notice('bad', 'Zatím jedou méně než dvě hráčky.');
       if (state.hall.lat == null) return notice('bad', 'Adresa haly zatím nebyla nalezena. Zkontrolujte ji.' + hint());
       const missing = attendees.filter(p => p.lat == null);
@@ -221,7 +208,7 @@
         back = Planner.planReturn({ dur: durBack, people, outbound: result, options: state.settings });
       }
       $('plan').disabled = false; $('planStatus').textContent = '';
-      detourHints(result, dur, attendees, state.settings.maxDriverDetour, cfg.meetingColumn).forEach(t => notice('warn', t));
+      detourHints(result, dur, attendees, state.settings.maxDriverDetour).forEach(t => notice('warn', t));
       if (estimated) notice('warn', 'Veřejný routovací server není dostupný, časy jsou odhadnuté vzdušnou čarou. Skutečné časy se mohou lišit.');
 
       await renderResult(state, result, attendees, estimated, back);
@@ -245,7 +232,6 @@
     // the times come from typical driving times: remind everyone to check live traffic before leaving
     html += `<p class="info">${esc(TIMES_DISCLAIMER)}</p>`;
     if (!back) html += `<p class="info">${esc(SAME_BACK)}</p>`;
-    if (attendees.some(p => p.atMeeting)) html += '<p class="info">Kdo má nástupní místo, vyzvedne se (a případně vysadí zpět) tam, ne u domu.</p>';
 
     result.cars.forEach((car, i) => {
       const driver = attendees[car.driver];
@@ -260,8 +246,8 @@
         const p = attendees[s.node];
         const ride = car.rides[k - 1];
         return {
-          t: when, text: `vyzvednout <b>${esc(nameOf(p))}</b> <span class="sub">${esc(p.address)}${p.atMeeting ? ' · nástupní místo' : ''} · v autě ${Math.round(ride.rideMin)} min</span>${p._pinned ? ' <span class="fixed-tag">dohodnuto</span>' : ''}`,
-          msg: `${nameOf(p)} ${when}${p.atMeeting ? ' (' + p.address + ')' : ''}`,
+          t: when, text: `vyzvednout <b>${esc(nameOf(p))}</b> <span class="sub">${esc(p.address)} · v autě ${Math.round(ride.rideMin)} min</span>${p._pinned ? ' <span class="fixed-tag">dohodnuto</span>' : ''}`,
+          msg: `${nameOf(p)} ${when}`,
         };
       });
       const route = googleRouteUrl(pointOf(car.driver), car.timeline.slice(1, -1).map(s => pointOf(s.node)), hallPoint);
@@ -304,7 +290,7 @@
       const items = car.passengers.map((pi, k) => {
         const p = attendees[pi], m = moved.get(pi);
         const note = m ? ` · přesun z auta ${carNo.get(m.fromDriver)}` : '';
-        return `<li><span class="t">${k + 1}.</span><span>vysadit <b>${esc(nameOf(p))}</b> <span class="sub">${esc(returnAddressOf(p))}${p.atMeeting && p.returnMode === 'same' ? ' · nástupní místo' : ''}${note}</span>${p._pinnedBack ? ' <span class="fixed-tag">dohodnuto</span>' : ''}</span></li>`;
+        return `<li><span class="t">${k + 1}.</span><span>vysadit <b>${esc(nameOf(p))}</b> <span class="sub">${esc(returnAddressOf(p))}${note}</span>${p._pinnedBack ? ' <span class="fixed-tag">dohodnuto</span>' : ''}</span></li>`;
       });
       if (!items.length) items.push(`<li><span class="t"></span><span class="sub">${nobody ? 'nikoho nebere' : 'jede sama'}</span></li>`);
       else if (limited && !nobody) items.push(`<li><span class="t"></span><span class="sub">${roomText}</span></li>`);
