@@ -82,6 +82,14 @@
       lat: cellNum(r[6]), lon: cellNum(r[7]), fail: check.startsWith('✗'), warn: check.startsWith('⚠'),
     };
   }
+  // Columns R-V: the optional meeting point for the way there (passengers only)
+  function sheetMeeting(r) {
+    const check = String(r[18] || '').trim();
+    return {
+      meetAddress: String(r[17] || '').trim(), meetCheck: check, meetLabel: String(r[19] || '').trim(),
+      meetLat: cellNum(r[20]), meetLon: cellNum(r[21]), meetFail: check.startsWith('✗'), meetWarn: check.startsWith('⚠'),
+    };
+  }
   // Date from the published CSV: '2. 12. 2026' (the script sets the format); 2026-12-02 and 12/2/2026 are accepted too, to be safe.
   function parseDate(txt) {
     const s = String(txt || '').trim();
@@ -147,7 +155,7 @@
       // only drivers have a seat count; anything else in that column is ignored
       const seatsText = String(r[3] || '').trim();
       const seatsOk = /^\d+$/.test(seatsText) && +seatsText >= 2 && +seatsText <= 9;
-      people.push(normPerson(Object.assign(sheetPlace(r), sheetReturn(r), {
+      people.push(normPerson(Object.assign(sheetPlace(r), sheetReturn(r), sheetMeeting(r), {
         id: 'r' + (hdr + 2 + i), name: String(r[0] || '').trim(),
         status, seats: DRIVER(status) && seatsOk ? seatsText : '',
         seatsMissing: DRIVER(status) && !seatsOk,
@@ -181,7 +189,7 @@
     $('roster').innerHTML = state.people.map(p => `
       <tr data-id="${esc(p.id)}">
         <td><input type="text" data-f="name" value="${esc(p.name)}" aria-label="Jméno" disabled></td>
-        <td><input type="text" data-f="address" value="${esc(p.address)}" aria-label="Adresa" disabled></td>
+        <td><input type="text" data-f="address" value="${esc(p.address)}" aria-label="Adresa" disabled>${p.status === 'pass' && p.meetAddress ? `<div class="small">nástupní místo: ${esc(p.meetAddress)}${p.meetLat == null ? ' ⚠ nenalezeno' : p.meetWarn ? ' ⚠ ověřit' : ''}</div>` : ''}</td>
         <td data-geo>${geoHtml(p)}</td>
         <td data-label="Míst v autě (s řidičkou)"><input type="number" data-f="seats" value="${DRIVER(p.status) && !p.seatsMissing ? p.seats : ''}" aria-label="Míst v autě" disabled></td>
         <td data-label="Stav"><select data-f="status" aria-label="Stav" disabled>${STATUS.map(([v, l]) =>
@@ -309,6 +317,7 @@
   setupPlan({
     getState: () => state,
     hint: () => ' Podívejte se do sloupců „Kontrola adresy“ a „Kontrola návratu“ v tabulce.',
+    meetingColumn: true,   // this version has the "Nástupní místo (tam)" column
     warnings: () => [dateWarning(), seatsWarning()].filter(Boolean),
   });
 

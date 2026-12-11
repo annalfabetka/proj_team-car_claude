@@ -20,6 +20,8 @@
  *
  * Columns I-O describe the trip back: I "Návrat" (same as there / somewhere else / no ride needed),
  * J "Míst zpět" (drivers only: seats on the way back), K the return address with its check in L-O.
+ * Columns R-V "Nástupní místo (tam)" (passengers only, optional): a place she gets to on her own (e.g. by public
+ * transport) where the driver picks her up instead of at her home; S-V are its check, found address and coordinates.
  * Columns P "Tam s (pevně)" and Q "Zpět s (pevně)" (passengers only): the driver she has agreed to ride with on the
  * way there / back; the planner always puts her into that car. Q empty = the same as there.
  *
@@ -40,7 +42,9 @@ var MAX_ROWS_PER_EDIT = 30;
 var COL = { NAME: 1, ADDR: 2, STATUS: 3, SEATS: 4, CHECK: 5, FOUND: 6, LAT: 7, LON: 8,
   // the trip back
   RETURN: 9, SEATS_BACK: 10, RET_ADDR: 11, RET_CHECK: 12, RET_FOUND: 13, RET_LAT: 14, RET_LON: 15,
-  RIDES_WITH: 16, RETURN_WITH: 17 };   // a passenger's fixed agreements: the driver she rides with there / back
+  RIDES_WITH: 16, RETURN_WITH: 17,
+  // the optional meeting point for the way there (passengers): address, check, found address, lat, lon
+  MEET_ADDR: 18, MEET_CHECK: 19, MEET_FOUND: 20, MEET_LAT: 21, MEET_LON: 22 };   // a passenger's fixed agreements: the driver she rides with there / back
 var RETURN_MODES = ['Stejně jako tam', 'Jinam', 'Odvoz zpět nepotřebuji'];
 var RETURN_ELSEWHERE = 'Jinam';
 var LEGACY_RIDES_WITH_LABEL = 'Jedu s (pevně)';   // the first version of column P
@@ -48,9 +52,11 @@ var LEGACY_TAKES_BACK_LABEL = 'Zpět vezmu spolucestující';   // the earlier y
 var WEEKDAYS = ['pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota', 'neděle'];
 var DRIVER_STATUSES = ['Určitě beru auto', 'Můžu vzít auto'];
 var NON_DRIVER_STATUSES = ['Potřebuji odvoz', 'Nejedu'];
+var PASSENGER_STATUS = 'Potřebuji odvoz';   // the only status that may have a meeting point
 var STATUSES = DRIVER_STATUSES.concat(NON_DRIVER_STATUSES);
 var HEADER_LABELS = ['Jméno', 'Adresa', 'Stav', 'Míst v autě', 'Kontrola adresy', 'Nalezená adresa', 'Lat', 'Lon',
-  'Návrat', 'Míst zpět', 'Adresa návratu', 'Kontrola návratu', 'Nalezená adresa návratu', 'Lat zpět', 'Lon zpět', 'Tam s (pevně)', 'Zpět s (pevně)'];
+  'Návrat', 'Míst zpět', 'Adresa návratu', 'Kontrola návratu', 'Nalezená adresa návratu', 'Lat zpět', 'Lon zpět', 'Tam s (pevně)', 'Zpět s (pevně)',
+  'Nástupní místo (tam)', 'Kontrola místa', 'Nalezené místo', 'Lat místa', 'Lon místa'];
 var LAST_COL = HEADER_LABELS.length;
 
 // Result types that count as precise enough for a pickup (street + number / a specific place).
@@ -257,6 +263,61 @@ function clearPinsOfDrivers(sh, fromRow, toRow) {
   return cleared;
 }
 
+/* ---------- optional meeting point for the way there (columns R-V) ---------- */
+
+var MEET_NOTE = 'Nepovinné, jen pro „Potřebuji odvoz“. Místo, kam se dostanete sama (třeba MHD: stanice metra, nádraží), ' +
+  'odkud vás řidička vyzvedne. Prázdné = vyzvedne vás u domu. Cesta zpět „Stejně jako tam“ pak končí na stejném místě.';
+
+/** Colours of the meeting point: the check like the other addresses, grey when the player is not a passenger. */
+function meetingRules(sh) {
+  var rows = LAST_ROW - FIRST_ROW + 1, r = FIRST_ROW;
+  var column = function (col) { return [sh.getRange(FIRST_ROW, col, rows, 1)]; };
+  var rule = function (formula, col, background, font) {
+    var b = SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(formula).setRanges(column(col));
+    if (background) b = b.setBackground(background);
+    if (font) b = b.setFontColor(font);
+    return b.build();
+  };
+  return [
+    rule('=LEFT($S' + r + ',1)="✗"', COL.MEET_CHECK, '#f8d7da', '#a4262c'),
+    rule('=LEFT($S' + r + ',1)="⚠"', COL.MEET_CHECK, '#ffe8b3', '#7a4b00'),
+    rule('=LEFT($S' + r + ',1)="✓"', COL.MEET_CHECK, null, '#1a7f3c'),
+    rule('=$C' + r + '<>"' + PASSENGER_STATUS + '"', COL.MEET_ADDR, '#eceef2', null),
+  ];
+}
+
+/** Formats, widths, protection and the note of the meeting-point columns. Safe to run repeatedly. */
+function applyMeetingColumns(sh) {
+  var rows = LAST_ROW - FIRST_ROW + 1;
+  sh.getRange(FIRST_ROW, COL.MEET_CHECK, rows, 4).setBackground('#f3f4f7');
+  sh.getRange(FIRST_ROW, COL.MEET_LAT, rows, 2).setNumberFormat('@').setFontColor('#8a93a5');   // coordinates as text
+  sh.setColumnWidth(COL.MEET_ADDR, 260);
+  sh.setColumnWidth(COL.MEET_CHECK, 220);
+  sh.setColumnWidth(COL.MEET_FOUND, 260);
+  sh.setColumnWidth(COL.MEET_LAT, 80);
+  sh.setColumnWidth(COL.MEET_LON, 80);
+  sh.getRange(HEADER_ROW, COL.MEET_ADDR).setNote(MEET_NOTE);
+  protectOnce(sh.getRange(FIRST_ROW, COL.MEET_CHECK, rows, 4));
+}
+
+/** A meeting point only makes sense for a passenger: clear it when the status says she drives or does not come. */
+function clearMeetingOfNonPassengers(sh, fromRow, toRow) {
+  if (toRow < fromRow) return 0;
+  var n = toRow - fromRow + 1;
+  var statuses = sh.getRange(fromRow, COL.STATUS, n, 1).getValues();
+  var typed = sh.getRange(fromRow, COL.MEET_ADDR, n, 1).getValues();
+  var cleared = 0;
+  statuses.forEach(function (v, i) {
+    if (STATUSES.indexOf(String(v[0])) === -1 || String(v[0]) === PASSENGER_STATUS) return;
+    if (String(typed[i][0]) === '' && String(sh.getRange(fromRow + i, COL.MEET_CHECK).getValue()) === '') return;
+    sh.getRange(fromRow + i, COL.MEET_ADDR, 1, COL.MEET_LON - COL.MEET_ADDR + 1).clearContent();
+    cleared++;
+  });
+  return cleared;
+}
+
+function checkMeetRow(sh, row) { checkAddress(sh, row, COL.MEET_ADDR, COL.MEET_CHECK); }
+
 /* ---------- the trip back (columns I-O) ---------- */
 
 /** Protects a range (warning only) unless exactly that range is protected already, so reruns do not pile up. */
@@ -447,6 +508,7 @@ function resetReturnChoices(sh, fromRow, toRow) {
   sh.getRange(fromRow, COL.RETURN, n, 1).setValues(modes);
   sh.getRange(fromRow, COL.SEATS_BACK, n, 1).clearContent();   // the statuses are empty again, nobody is a driver yet
   sh.getRange(fromRow, COL.RIDES_WITH, n, 2).clearContent();   // the agreements (P and Q) belong to one match
+  sh.getRange(fromRow, COL.MEET_ADDR, n, COL.MEET_LON - COL.MEET_ADDR + 1).clearContent();   // so do the meeting points (R-V)
   applyReturnMode(sh, fromRow, toRow);
 }
 
@@ -514,7 +576,7 @@ function setup() {
   sh.getRange(TIME_ROW, COL.NAME).setValue('Čas příjezdu do haly');
   sh.getRange(TIME_ROW, COL.ADDR).setNumberFormat('@').setValue('18:30');
   sh.getRange(NOTE_ROW, COL.NAME).setValue(
-    'Vyplňujte jen bílá pole. Sloupce E–H a L–O se doplní samy. Odkaz v prvním řádku vložte po zveřejnění tabulky (Soubor → Sdílet → Publikovat na webu → CSV).');
+    'Vyplňujte jen bílá pole. Sloupce E–H, L–O a S–V se doplní samy. Odkaz v prvním řádku vložte po zveřejnění tabulky (Soubor → Sdílet → Publikovat na webu → CSV).');
   sh.getRange(HEADER_ROW, 1, 1, LAST_COL).setValues([HEADER_LABELS]);
 
   // appearance
@@ -546,6 +608,7 @@ function setup() {
   sh.getRange(TIME_ROW, COL.ADDR).setDataValidation(timeRule);
   applyReturnColumns(sh);
   applyPinColumn(sh);
+  applyMeetingColumns(sh);
 
   // colour warnings
   var checkRange = [sh.getRange(HALL_ROW, COL.CHECK, 1, 1),
@@ -557,7 +620,7 @@ function setup() {
       .setBackground('#ffe8b3').setFontColor('#7a4b00').setRanges(checkRange).build(),
     SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('✓')
       .setFontColor('#1a7f3c').setRanges(checkRange).build(),
-  ].concat(seatsRules(sh), dateRules(sh), returnRules(sh), pinRules(sh)));
+  ].concat(seatsRules(sh), dateRules(sh), returnRules(sh), pinRules(sh), meetingRules(sh)));
 
   // protect labels, header and automatic columns from accidental edits (warning only)
   protectOnce(sh.getRange(LINK_ROW, COL.NAME, HEADER_ROW, 1));
@@ -591,13 +654,14 @@ function checkAll() {
   checkRow(sh, HALL_ROW);
   var last = Math.min(sh.getLastRow(), LAST_ROW);
   if (last >= FIRST_ROW) {
-    // read columns B..L once; skip rows that have neither an address nor a check
-    var values = sh.getRange(FIRST_ROW, COL.ADDR, last - FIRST_ROW + 1, COL.RET_CHECK - COL.ADDR + 1).getValues();
+    // read columns B..S once; skip rows that have neither an address nor a check
+    var values = sh.getRange(FIRST_ROW, COL.ADDR, last - FIRST_ROW + 1, COL.MEET_CHECK - COL.ADDR + 1).getValues();
     var at = function (col) { return col - COL.ADDR; };
     values.forEach(function (v, i) {
       var row = FIRST_ROW + i;
       if (String(v[at(COL.ADDR)]).trim() !== '' || String(v[at(COL.CHECK)]) !== '') checkRow(sh, row);
       if (String(v[at(COL.RETURN)]) === RETURN_ELSEWHERE && String(v[at(COL.RET_ADDR)]).trim() !== '') checkReturnRow(sh, row);
+      if (String(v[at(COL.MEET_ADDR)]).trim() !== '' || String(v[at(COL.MEET_CHECK)]) !== '') checkMeetRow(sh, row);
     });
     fillReturnDefaults(sh, FIRST_ROW, last);
     applyReturnMode(sh, FIRST_ROW, last);
@@ -613,7 +677,7 @@ function newMatch() {
   if (ui.alert('Vymazat stav všech hráček pro nový zápas?', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
   sh.getRange(FIRST_ROW, COL.STATUS, LAST_ROW - FIRST_ROW + 1, 1).clearContent();
   resetReturnChoices(sh, FIRST_ROW, Math.min(sh.getLastRow(), LAST_ROW)); // the way home is chosen per match too
-  ui.alert('Stavy jsou vymazané a cesta zpět je vrácená na výchozí hodnoty (stejně jako tam). Dohody „Tam s“ a „Zpět s“ jsou smazané. ' +
+  ui.alert('Stavy jsou vymazané a cesta zpět je vrácená na výchozí hodnoty (stejně jako tam). Dohody „Tam s“ a „Zpět s“ a nástupní místa jsou smazané. ' +
     'Nezapomeňte nastavit nové datum zápasu (řádek „Datum zápasu“).');
 }
 
@@ -649,13 +713,15 @@ function migrate() {
   if (added.length) sh.setFrozenRows(HEADER_ROW);
 
   // rules for the seat count and the trip back (validation + colours), added once and never duplicated
-  addMissingRules(sh, seatsRules(sh).concat(returnRules(sh), pinRules(sh)));
+  addMissingRules(sh, seatsRules(sh).concat(returnRules(sh), pinRules(sh), meetingRules(sh)));
   sh.getRange(HEADER_ROW, 1, 1, LAST_COL).clearDataValidations(); // headings must never carry a dropdown
   sh.getRange(FIRST_ROW, COL.STATUS, LAST_ROW - FIRST_ROW + 1, 1).setDataValidation(statusValidation());
   sh.getRange(FIRST_ROW, COL.SEATS, LAST_ROW - FIRST_ROW + 1, 1).setDataValidation(seatsValidation());
   applyReturnColumns(sh);
   applyPinColumn(sh);
+  applyMeetingColumns(sh);
   clearPinsOfDrivers(sh, FIRST_ROW, Math.min(sh.getLastRow(), LAST_ROW));
+  clearMeetingOfNonPassengers(sh, FIRST_ROW, Math.min(sh.getLastRow(), LAST_ROW));
   var cleared = clearDriverOnlyFields(sh, FIRST_ROW, Math.min(sh.getLastRow(), LAST_ROW));
   convertLegacyTakesBack(sh, FIRST_ROW, Math.min(sh.getLastRow(), LAST_ROW));
   fillReturnDefaults(sh, FIRST_ROW, Math.min(sh.getLastRow(), LAST_ROW));
@@ -666,7 +732,7 @@ function migrate() {
     ? 'Hotovo, přidáno: ' + added.join(', ') + '. Vyplňte datum zápasu' +
       (added[0] === 'řádek s odkazem' ? ' a vložte odkaz ze „Soubor → Sdílet → Publikovat na webu“ do žlutého pole v 1. řádku' : '') + '.'
     : 'Tabulka už má nové rozložení, nic se nepřidávalo.';
-  msg += ' Pravidla pro počet míst (jen u řidiček), sloupce pro cestu zpět a pevné dohody (P, Q) a spouštěč kontroly adres jsou aktualizované.';
+  msg += ' Pravidla pro počet míst (jen u řidiček), sloupce pro cestu zpět, pevné dohody (P, Q), nástupní místa (R–V) a spouštěč kontroly adres jsou aktualizované.';
   if (cleared) msg += ' Vymazán zbylý počet míst u spolucestujících: ' + cleared + '.';
   if (headerRestored) msg += ' Doplněny chybějící nadpisy sloupců v řádku ' + HEADER_ROW + '.';
   ui.alert(msg);
@@ -683,7 +749,7 @@ function onEditCheck(e) {
   var fromRow = Math.max(range.getRow(), FIRST_ROW), toRow = Math.min(range.getLastRow(), LAST_ROW);
 
   // a passenger / non-attending player has no seat count and does not take anybody back
-  if (touches(COL.STATUS)) { clearDriverOnlyFields(sh, fromRow, toRow); clearPinsOfDrivers(sh, fromRow, toRow); }
+  if (touches(COL.STATUS)) { clearDriverOnlyFields(sh, fromRow, toRow); clearPinsOfDrivers(sh, fromRow, toRow); clearMeetingOfNonPassengers(sh, fromRow, toRow); }
   // defaults for the trip back as soon as a row has content ("Stejně jako tam", drivers: "ano")
   if (touches(COL.NAME) || touches(COL.ADDR) || touches(COL.STATUS) || touches(COL.RETURN)) fillReturnDefaults(sh, fromRow, toRow);
 
@@ -694,6 +760,9 @@ function onEditCheck(e) {
   if (touches(COL.ADDR) || touches(COL.RETURN) || touches(COL.RET_ADDR)) applyReturnMode(sh, fromRow, toRow);
   if (touches(COL.RET_ADDR)) checkEditedRows(sh, range, false, checkReturnRow, COL.RET_CHECK);
   if (touches(COL.RETURN)) checkNewReturnRows(sh, fromRow, toRow);
+
+  // the optional meeting point for the way there: check it like any other address
+  if (touches(COL.MEET_ADDR)) checkEditedRows(sh, range, false, checkMeetRow, COL.MEET_CHECK);
 }
 
 /** Runs checkFn for the edited hall / player rows, at most MAX_ROWS_PER_EDIT of them. */

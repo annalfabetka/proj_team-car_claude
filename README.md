@@ -79,9 +79,19 @@ Hráčky vyplňují Google tabulku a aplikace z ní čte a plánuje. Tabulka sam
 - Cestou zpět zůstane osoba ve stejném autě, pokud v něm je pro ni místo. Přesune se jako poslední, když kapacita zpět nestačí.
 - Dohody patří k jednomu zápasu, **Nový zápas** je smaže.
 
+**Nástupní místo (sloupce R–V „Nástupní místo (tam)“, S–V se doplní samy).** Když by řidička kvůli někomu jela přes půl Prahy, může se ta hráčka dostat sama (třeba MHD) na místo blíž trase, např. ke stanici metra, a řidička ji vyzvedne tam. Vyplňuje se **nepovinně** jen u „Potřebuji odvoz“ do sloupce R (stačí třeba „Letňany metro“ nebo ulice a číslo). Adresu tabulka ověří stejně jako ostatní (sloupec S ukáže ✓/⚠/✗) a doplní souřadnice.
+
+- Prázdné = vyzvedne se u domu jako dřív.
+- V plánu je u takové hráčky „nástupní místo“, v zprávě pro skupinu je místo uvedené v závorce a odkaz „Trasa v Google Maps“ vede přes něj.
+- Cesta zpět „Stejně jako tam“ končí na stejném místě. Pokud se vrací jinam, vyplní se „Jinam“ jako obvykle.
+- Aplikace sama napoví, komu to pomůže: když některá řidička jede o víc než limit zajížďky (25 min), napíše, kdo ji nejvíc zdržuje, a že se dá vyplnit nástupní místo.
+- Vyplněné místo, které se nepodařilo najít (✗), se při plánování ohlásí a počítá se s adresou domů.
+- Řidičky nástupní místo nemají (políčko je šedé a samo se smaže). Místa patří k jednomu zápasu, **Nový zápas** je smaže.
+
+
 **Aktualizace skriptu ve starší tabulce:** vložte novou verzi skriptu `Code.gs` (nahraďte celý starý kód) a uložte. Pak **hned spusťte funkci `migrate`** (v nabídce **Spolujízdy → Aktualizovat starší tabulku (nové řádky)**, po obnovení stránky, nebo v editoru skriptů výběrem funkce `migrate` a tlačítkem **Spustit**). Je to nutné i tehdy, když se rozložení tabulky nezměnilo: funkce se jmenovaly česky a spouštěč kontroly adres odkazoval na starý název, `migrate` ho přeinstaluje. Bez toho by se po úpravě adresy nic nekontrolovalo.
 
-Funkce `migrate` navíc doplní řádky, které starší tabulce chybí (řádek s odkazem, řádek s datem), nastaví pravidla pro počet míst a pro sloupce cesty zpět (I–O) a pevné dohody (P, Q), smaže zbylé počty míst u spolucestujících a doplní chybějící nadpisy sloupců, třeba nové nadpisy I–O (existující text nepřepisuje), a existujícím hráčkám nastaví výchozí hodnoty cesty zpět a vyplní adresu návratu. Už zadané výjimky nechá. Staré odpovědi *ano*/*ne* ve sloupci J (z předchozí verze) převede na počet míst zpět (*ano* = jako tam, *ne* = 1) a přejmenuje nadpis (stejně přejmenuje i první verzi sloupce P, „Jedu s (pevně)“, na „Tam s (pevně)“). Nové sloupce jsou vpravo, takže se řádky ani stávající sloupce neposunou. Jinak **nic nemaže**: hráčky, adresy a stavy zůstanou. Funguje pro každou dřívější verzi a při opakovaném spuštění nic neposune. Funkci `setup` na tabulce s daty znovu nespouštějte, před smazáním se sice zeptá, ale smazala by hráčky.
+Funkce `migrate` navíc doplní řádky, které starší tabulce chybí (řádek s odkazem, řádek s datem), nastaví pravidla pro počet míst a pro sloupce cesty zpět (I–O) pevné dohody (P, Q) a nástupní místa (R–V), smaže zbylé počty míst u spolucestujících a doplní chybějící nadpisy sloupců, třeba nové nadpisy I–O (existující text nepřepisuje), a existujícím hráčkám nastaví výchozí hodnoty cesty zpět a vyplní adresu návratu. Už zadané výjimky nechá. Staré odpovědi *ano*/*ne* ve sloupci J (z předchozí verze) převede na počet míst zpět (*ano* = jako tam, *ne* = 1) a přejmenuje nadpis (stejně přejmenuje i první verzi sloupce P, „Jedu s (pevně)“, na „Tam s (pevně)“). Nové sloupce jsou vpravo, takže se řádky ani stávající sloupce neposunou. Jinak **nic nemaže**: hráčky, adresy a stavy zůstanou. Funguje pro každou dřívější verzi a při opakovaném spuštění nic neposune. Funkci `setup` na tabulce s daty znovu nespouštějte, před smazáním se sice zeptá, ale smazala by hráčky.
 
 **Nový zápas:** v nabídce **Spolujízdy** (u názvu tabulky) zvolte **Nový zápas (vymazat stavy)**. Adresy zůstanou. Pak nastavte datum nového zápasu.
 

@@ -613,7 +613,7 @@ test('fixed agreements: a new match clears both (they belong to one match)', () 
   sandbox.newMatch();
   assert.strictEqual(get(r, COL.RIDES_WITH), '');
   assert.strictEqual(get(r, COL.RETURN_WITH), '');
-  assert(calls.alerts[calls.alerts.length - 1].includes('Dohody „Tam s“ a „Zpět s“ jsou smazané'));
+  assert(calls.alerts[calls.alerts.length - 1].includes('Dohody „Tam s“ a „Zpět s“ a nástupní místa jsou smazané'));
 });
 test('fixed agreements: migrate() adds columns P and Q to a sheet without them, once, and clears them for drivers', () => {
   cells = layoutCells([
@@ -701,6 +701,70 @@ test('migrate() on an unknown layout changes nothing', () => {
   assert.deepStrictEqual([...cells], [...before]);
 });
 
+const MEET_RULES = () => {   // [formula, column]
+  const r = FIRST_ROW;
+  return [
+    ['=LEFT($S' + r + ',1)="✗"', COL.MEET_CHECK], ['=LEFT($S' + r + ',1)="⚠"', COL.MEET_CHECK], ['=LEFT($S' + r + ',1)="✓"', COL.MEET_CHECK],
+    ['=$C' + r + '<>"Potřebuji odvoz"', COL.MEET_ADDR],
+  ];
+};
+const meetCols = r => [COL.MEET_ADDR, COL.MEET_CHECK, COL.MEET_FOUND, COL.MEET_LAT, COL.MEET_LON].map(c => get(r, c));
+test('meeting point: setup() creates columns R-V with their headings and colour rules', () => {
+  cells = new Map(); cfRules = []; validations.clear();
+  sandbox.setup();
+  assert.deepStrictEqual([COL.MEET_ADDR, COL.MEET_CHECK, COL.MEET_FOUND, COL.MEET_LAT, COL.MEET_LON], [18, 19, 20, 21, 22]);
+  assert.deepStrictEqual([18, 19, 20, 21, 22].map(c => get(HEADER_ROW, c)),
+    ['Nástupní místo (tam)', 'Kontrola místa', 'Nalezené místo', 'Lat místa', 'Lon místa']);
+  MEET_RULES().forEach(([f, col]) => assert.strictEqual(ruleCount(f, col), 1, 'rule once: ' + f));
+});
+test('meeting point: an address typed into R is checked (S-V) and the home address is left alone', () => {
+  const r = row(0);
+  cells.set(key(r, COL.NAME), 'Pšenda'); cells.set(key(r, COL.STATUS), 'Potřebuji odvoz'); cells.set(key(r, COL.CHECK), 'untouched');
+  cells.set(key(r, COL.MEET_ADDR), 'Vinohradská 12, Praha');
+  edit(r, COL.MEET_ADDR);
+  assert.deepStrictEqual(meetCols(r), ['Vinohradská 12, Praha', '✓ Adresa nalezena', 'Vinohradská 12, 120 00 Praha 2', '50.075538', '14.437801']);
+  assert.strictEqual(get(r, COL.CHECK), 'untouched');
+  cells.set(key(r, COL.MEET_ADDR), 'asdfgh qwerty'); edit(r, COL.MEET_ADDR);
+  assert(get(r, COL.MEET_CHECK).startsWith('✗'), 'a wrong place is reported');
+  assert.strictEqual(get(r, COL.MEET_LAT), '');
+  cells.set(key(r, COL.MEET_ADDR), ''); edit(r, COL.MEET_ADDR);
+  assert.deepStrictEqual(meetCols(r), ['', '', '', '', ''], 'emptying the address empties the check');
+});
+test('meeting point: a status that is not "Potřebuji odvoz" clears it', () => {
+  const r = row(0);
+  cells.set(key(r, COL.MEET_ADDR), 'Vinohradská 12, Praha'); edit(r, COL.MEET_ADDR);
+  assert.strictEqual(get(r, COL.MEET_CHECK), '✓ Adresa nalezena');
+  cells.set(key(r, COL.STATUS), 'Potřebuji odvoz'); edit(r, COL.STATUS);
+  assert.strictEqual(get(r, COL.MEET_ADDR), 'Vinohradská 12, Praha', 'a passenger keeps it');
+  cells.set(key(r, COL.STATUS), 'Můžu vzít auto'); edit(r, COL.STATUS);
+  assert.deepStrictEqual(meetCols(r), ['', '', '', '', ''], 'a driver does not need one');
+});
+test('meeting point: a new match clears the meeting points (they belong to one match)', () => {
+  const r = row(0);
+  cells.set(key(r, COL.NAME), 'Pšenda'); cells.set(key(r, COL.STATUS), 'Potřebuji odvoz'); cells.set(key(r, COL.MEET_ADDR), 'Vinohradská 12, Praha');
+  edit(r, COL.MEET_ADDR);
+  sandbox.newMatch();
+  assert.deepStrictEqual(meetCols(r), ['', '', '', '', '']);
+});
+test('meeting point: migrate() adds columns R-V (headings, rules once) to a sheet without them', () => {
+  cells = layoutCells([[key(HEADER_ROW, 2), 'Adresa'], [key(row(0), COL.NAME), 'Klára'], [key(row(0), COL.STATUS), 'Potřebuji odvoz'],
+    [key(row(0), COL.MEET_ADDR), 'Vinohradská 12, Praha'], [key(row(1), COL.NAME), 'Pája'], [key(row(1), COL.STATUS), 'Určitě beru auto'],
+    [key(row(1), COL.MEET_ADDR), 'Vinohradská 12, Praha']]);
+  cfRules = []; validations.clear();
+  sandbox.migrate(); sandbox.migrate();
+  assert.strictEqual(get(HEADER_ROW, COL.MEET_ADDR), 'Nástupní místo (tam)');
+  assert.strictEqual(get(HEADER_ROW, COL.MEET_LON), 'Lon místa');
+  MEET_RULES().forEach(([f, col]) => assert.strictEqual(ruleCount(f, col), 1, 'no duplicates: ' + f));
+  assert.strictEqual(get(row(0), COL.MEET_ADDR), 'Vinohradská 12, Praha', 'the passenger keeps hers');
+  assert.strictEqual(get(row(1), COL.MEET_ADDR), '', 'the driver does not');
+});
+test('meeting point: "Zkontrolovat všechny adresy" also checks the meeting points', () => {
+  const r = row(0);
+  cells = layoutCells([[key(HEADER_ROW, 2), 'Adresa'], [key(HALL_ROW, 2), 'Praha'], [key(r, COL.NAME), 'Klára'], [key(r, COL.STATUS), 'Potřebuji odvoz'],
+    [key(r, COL.MEET_ADDR), 'Vinohradská 12, Praha']]);
+  sandbox.checkAll();
+  assert.strictEqual(get(r, COL.MEET_CHECK), '✓ Adresa nalezena');
+});
 test('migrate() and setup() also work where Google offers no dialog window (getUi throws)', () => {
   cells = layoutCells([[key(HEADER_ROW, 2), 'Adresa'], [key(row(0), COL.NAME), 'Klára'], [key(row(0), COL.STATUS), 'Potřebuji odvoz'], [key(row(0), COL.RIDES_WITH), 'Adéla']]);
   noDialogs = true;
